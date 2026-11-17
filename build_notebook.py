@@ -45,21 +45,67 @@ agent_files = {
 
 cells = []
 
-cells.append(md("""
+import argparse, csv
+ap = argparse.ArgumentParser()
+ap.add_argument('--results', help='runs/<ver> folder with local_eval/results.csv to embed in the notebook')
+ap.add_argument('--no-eval', action='store_true', help='set RUN_LOCAL_EVAL=False (fast version: docs + zip only)')
+ap.add_argument('--version-label', default='v2')
+args = ap.parse_args()
+
+
+def results_markdown(run_dir):
+    """Static table of an earlier run, so reviewers see results without re-running 3-4 GPU hours."""
+    run_dir = Path(run_dir)
+    rows = list(csv.DictReader(open(run_dir / 'local_eval' / 'results.csv')))
+    summ_p = run_dir / 'local_eval' / 'summary.json'
+    summ = json.loads(summ_p.read_text()) if summ_p.exists() else {}
+    ok = sum(r['resolved'] == 'True' for r in rows)
+    out = [f'**Resolved {ok}/{len(rows)}** on the fixed 20-task set.']
+    if summ:
+        out.append(f"Mean wall time per task {summ.get('mean_wall_min')} min → projected scorer run "
+                   f"**{summ.get('projected_h')} h** (limit 12 h, our safety line 11 h).")
+    by_repo = {}
+    for r in rows:
+        a = by_repo.setdefault(r['repo'], [0, 0]); a[0] += r['resolved'] == 'True'; a[1] += 1
+    out.append('By repo: ' + ', '.join(f'{k} {v[0]}/{v[1]}' for k, v in sorted(by_repo.items())))
+    out.append('\n| task | resolved | tool calls | agent s | wall s | error |\n|---|---|---|---|---|---|')
+    for r in rows:
+        err = (r.get('error') or '').replace('|', '/')[:60]
+        out.append(f"| {r['id']} | {'✅' if r['resolved'] == 'True' else '❌'} | {r['tool_calls']} | "
+                   f"{r['agent_s']} | {r['wall_s']} | {err} |")
+    return '\n'.join(out)
+
+
+cells.append(md(f"""
 # Gemma 4 Developer Agent — Azerbaijan team
 
-**Version notes (v2, 2026-11-17)**
-- Agent v2 = public *Budget-Fit* config (credit: verracodeguacas/gemma-4-agent-budget-fit-single-agent,
-  flexonafft/gemma-4-budget-aware-coding-agent-v2) + three prompt rules from the public 0.24 notebook
-  (sync/async parallel fixes, scratch files in `/tmp`, final `git status` check).
-- Fixed: the zip cell was a string literal, so no `submission.zip` was written.
-- Fixed: `max_output_tokens` 16384 → 8192 (prompt + output must stay under 32,768).
-- Budgets: 5 min / 40 calls → 8 min / 28 calls / 240 s / 80 turns.
-- Added: local evaluation on a fixed 20-task set + 12-hour time check.
+## 👋 Start here (review guide, {args.version_label})
+This version was built by Claude (as the team asked: "keep building"). **Nothing was submitted to the
+competition**; that stays our decision. Full reasoning and progress tracker: **Appendix A/B at the bottom** of this notebook.
 
-Order: explore data → install packages → build agent → **write submission.zip** → start vLLM → local eval.
+### What changed compared to our previous version (the 0.10 submission)
+| | Before (our version) | Now | Why |
+|---|---|---|---|
+| `submission.zip` | zip cell was inside `\"\"\"...\"\"\"`, so no zip was written | real code + validation (cell 3) | the scorer needs the zip |
+| Time per task | 5 min | **8 min** | 5 min cut off many runs before the fix was written |
+| Tool calls | 40 | **28** (+ 80 turns, 240 s per command) | fewer, more decisive calls (public Budget-Fit recipe, ~0.22–0.24) |
+| `max_output_tokens` | 16384 | **8192** | prompt + output must fit in the 32,768 context |
+| Thinking | default | budget 4096 | keeps reasoning, limits rambling |
+| Prompt | starter, "finish in 8–10 turns" | our own (cell 3, `prompts/system.md`) | edit by call 12, fix sync + async copies, scratch files in `/tmp`, `git status` before submit |
+| Evaluation | none | **local eval on 20 fixed tasks** + 12 h time check (sections 4–5) | the leaderboard is too noisy to steer by (±6 tasks) |
+
+### How to review (10 minutes)
+1. Read the **agent cell** (section 3): it writes `agent.yaml`, `prompts/system.md`, `configs/sampling.yaml`,
+   `eval_config.yaml`. The prompt is the part most worth challenging.
+2. Look at **section 6 (results)** below: which tasks were solved, how long each took.
+3. Check the **time check**: projected hours must be under 11.
+4. Output tab → `submission.zip` is the file we would submit; `local_eval/` has per-task patches.
+
+Cell order: explore data → install packages → build agent → **write submission.zip** → start vLLM → local eval.
 The zip is written *before* the long eval, so it exists even if the eval crashes.
-See `REPORT.md` / `PROGRESS.md` in the team repo for the reasoning.
+
+Credits: *Budget-Fit* config from public notebooks (verracodeguacas/gemma-4-agent-budget-fit-single-agent,
+flexonafft/gemma-4-budget-aware-coding-agent-v2); three prompt rules from the public 0.24 notebook.
 """))
 
 # Team exploration cells (unchanged)
@@ -220,7 +266,7 @@ and compare configs task by task.
 The eval is skipped automatically during a competition rerun.
 """))
 cells.append(code(
-    "RUN_LOCAL_EVAL = True\nEVAL_TASK_IDS = " + json.dumps(EVAL_TASKS) + r'''
+    "RUN_LOCAL_EVAL = " + str(not args.no_eval) + "\nVERSION_LABEL = " + repr(args.version_label) + "\nEVAL_TASK_IDS = " + json.dumps(EVAL_TASKS) + r'''
 # Notebook sessiyasi 12 saatla mehduddur; yeni task bu vaxtdan sonra baslamir
 EVAL_WALL_BUDGET_H = 9.5
 
@@ -365,7 +411,7 @@ if DO_EVAL and len(df):
     print(f'mean wall/task {mean_wall_min:.1f} min, p90 {p90_wall_min:.1f} min')
     print(f'projected scorer run: {projected_h:.1f} h  (worst case if every task hits the cap: {worst_h:.1f} h)')
     print('OK (< 11 h)' if projected_h < 11 else 'RISK: over 11 h — tighten budgets before submitting')
-    summary = dict(version='v2', resolved=int(df.resolved.sum()), n=len(df),
+    summary = dict(version=VERSION_LABEL, resolved=int(df.resolved.sum()), n=len(df),
                    mean_wall_min=round(mean_wall_min, 2), projected_h=round(projected_h, 2),
                    startup_min=round(SERVER_STARTUP_MIN, 1))
     (WORKING_DIR / 'local_eval' / 'summary.json').write_text(json.dumps(summary, indent=1))
@@ -377,6 +423,17 @@ if DO_EVAL:
 print('submission.zip exists:', (WORKING_DIR / 'submission.zip').exists())
 print(f'Notebook total: {(time.time() - NOTEBOOK_T0) / 3600:.2f} h')
 '''))
+
+cells.append(md("## 6. Results of the last local eval run (embedded)\n" + (
+    f"From `{args.results}` (static copy, so you can read it without re-running).\n\n" + results_markdown(args.results)
+    if args.results else "No finished run embedded yet. When this version's eval finishes, results appear in the "
+    "output of section 4 and in `local_eval/results.csv` (Output tab).")))
+
+for title, fname in [('Appendix A: progress tracker (PROGRESS.md)', 'PROGRESS.md'),
+                     ('Appendix B: mentor report (REPORT.md)', 'REPORT.md')]:
+    body = (ROOT / fname).read_text(encoding='utf-8')
+    body = body.replace('\n# ', '\n### ').replace('\n## ', '\n#### ')  # nest headings under the appendix
+    cells.append(md(f'---\n## {title}\n*Snapshot copied when this version was built.*\n\n' + body.lstrip('# ')))
 
 nb = {'cells': cells, 'metadata': src.get('metadata', {}),
       'nbformat': src.get('nbformat', 4), 'nbformat_minor': src.get('nbformat_minor', 5)}
