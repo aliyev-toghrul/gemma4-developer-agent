@@ -1,6 +1,6 @@
 # Gemma 4 Developer Agent: progress tracker
 
-- **Status as of:** 2026-11-17, ~23:30 Baku time
+- **Status as of:** 2026-11-18, ~00:10 Baku time
 - **Companion file:** [`REPORT.md`](REPORT.md) explains the *why* (rules, research, alternatives). This file tracks the *what* and *when*: each step done and each step left.
 - **Roles:** since 2026-11-17 Claude also builds (team request: "keep building"). Claude still does **not submit**; submissions stay a team decision.
 
@@ -120,7 +120,14 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 ---
 
 ## 5. Next 3 actions (start here)
-1. **Wait for the Kaggle run** (~3–4 h): check `local_eval/results.csv` and `summary.json` in the notebook output. Claude reads them and fills in the log.
+1. **Wait for the Kaggle run** (version 2, started ~23:00 on 11-17, ~3–4 h). Then push the review version (v3) with these commands:
+   ```
+   cd ~/Projects/gemma4-developer-agent
+   kaggle kernels output toghrulaliyev/googledeepmindcompetitionazerbaijan-0ac9a2 -p runs/v2
+   python3 build_notebook.py --results runs/v2 --no-eval --version-label v3
+   kaggle kernels push -p kernel
+   ```
+   v3 = same agent + zip, a "Start here" review guide, version 2's results embedded as a table, REPORT/PROGRESS as an appendix. It skips the eval, so it takes minutes. If version 2 errored, read `runs/v2/*.log` first.
 2. **Team:** review `agent_v2/prompts/system.md` and decide on **submission #2** using that notebook version's `submission.zip`.
 3. **Next experiment (Phase 4):** the first single change to test against v2 on the same 20 tasks (candidates: thinking budget 512, removing the unused graph tools).
 
@@ -141,7 +148,7 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 | # | Date | Config / change | Local (x/20) | Est. time (h) | Public LB | Notes |
 |---|---|---|---|---|---|---|
 | 1 | 2026-11-10 | 31B, 5 min / 40 calls, starter prompt, 16384 tokens | n/a | ~9.7 worst case | 0.10 | First attempt |
-| 2 | 2026-11-17 | v2: Budget-Fit + 3 prompt rules (8 min / 28 calls / 8192 tokens) | running | running | not submitted | notebook version 1 |
+| 2 | 2026-11-17 | v2: Budget-Fit + 3 prompt rules (8 min / 28 calls / 8192 tokens) | running | running | not submitted | Notebook version 1 **failed** in setup: pinned image had Python 3.13, wheels are cp312. Version 2 pins the starter image and is running |
 
 ---
 
@@ -151,3 +158,5 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 | 2026-11-15 | Claude | `REPORT.md` created (research phase) |
 | 2026-11-17 | Claude | `PROGRESS.md` created. Re-checked Kaggle: no changes since 11-15 |
 | 2026-11-17 | Claude | Built agent v2 + notebook builder; pushed notebook version 1 (local eval running). Local git repo started |
+| 2026-11-17 | Claude | Version 1 failed (Python 3.13 vs cp312 wheels). Fixed: pinned the starter's docker image + added a version guard. Pushed version 2 |
+| 2026-11-18 | Claude | Builder gained a review layer (start-here guide, before/after table, embedded results, appendix). v3 not pushed yet: waiting for version 2 to finish so its eval isn't interrupted. Session stopped on team request |
