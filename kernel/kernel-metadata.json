@@ -21,6 +21,6 @@
     "google/gemma-4/Other/gemma-4-12b-it-qat-w4a16-ct/2",
     "google/gemma-4/Other/gemma-4-31b-it-qat-w4a16-ct/2"
   ],
-  "docker_image": "gcr.io/kaggle-private-byod/python@sha256:de153e6d303881930c51286216393d56f56b26458d0661350305a1e8144eea01",
+  "docker_image": "gcr.io/kaggle-private-byod/python@sha256:37c64f7dd9c54116ecd1bcc88817c5469b88387388fade02bfa8bf3fc647d461",
   "machine_shape": "NvidiaL4"
 }

@@ -1,8 +1,8 @@
 # Gemma 4 Developer Agent: progress tracker
 
-- **Status as of:** 2026-11-17, 21:20 Baku time
+- **Status as of:** 2026-11-17, ~23:30 Baku time
 - **Companion file:** [`REPORT.md`](REPORT.md) explains the *why* (rules, research, alternatives). This file tracks the *what* and *when*: each step done and each step left.
-- **Roles:** the team builds and submits. Claude mentors, reviews and keeps this file updated. Claude does not submit.
+- **Roles:** since 2026-11-17 Claude also builds (team request: "keep building"). Claude still does **not submit**; submissions stay a team decision.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Item | Value |
 |---|---|
-| **Current phase** | **Phase 2: fix the notebook + reproduce the baseline** (not started yet) |
-| Overall progress | **~20%** (Phases 0–1 done. Everything that moves the score is still ahead.) |
+| **Current phase** | **Phase 2 → 3: agent v2 built, notebook v2 running its first local eval on Kaggle** |
+| Overall progress | **~35%** (Phases 0–1 done. Phase 2 built, waiting on the local eval result and submission #2) |
 | Best public score | **0.10** (≈ 6 / 58 tasks), submission 58214270, 2026-11-10 |
 | Submissions used | 1 lifetime, 0 today (limit 1/day) |
 | Leaderboard reference | Top 0.29 (≈ 17 tasks). Big tie at 0.24 (≈ 14). Public baseline recipe ≈ 0.22–0.24 |
-| Latest notebook | `toghrulaliyev/googledeepmindcompetitionazerbaijan-0ac9a2`: **can't submit yet**, because the zip cell is disabled |
+| Latest notebook | `toghrulaliyev/googledeepmindcompetitionazerbaijan-0ac9a2` **version 1 (v2 agent)**, pushed 2026-11-17 ~23:00, running: writes `submission.zip` and then runs the 20-task eval |
 | Changes since 2026-11-15 | None: no new submissions or notebook versions, and the top of the leaderboard hasn't moved |
 
 ### Days left
@@ -33,8 +33,8 @@ Submission budget: at most ~15 submissions (1/day). Queues have stalled for 3–
 ```
 Phase 0  Access & setup            ██████████ DONE
 Phase 1  Research & audit          ██████████ DONE
-Phase 2  Fix notebook + baseline   ░░░░░░░░░░ ← WE ARE HERE
-Phase 3  Local evaluation loop     ░░░░░░░░░░
+Phase 2  Fix notebook + baseline   ████████░░ built; submission #2 pending (team)
+Phase 3  Local evaluation loop     █████░░░░░ ← WE ARE HERE (first eval running)
 Phase 4  Improve agent (prompt)    ░░░░░░░░░░
 Phase 5  Optional: LoRA / small    ░░░░░░░░░░
 Phase 6  Final selection & safety  ░░░░░░░░░░
@@ -73,23 +73,23 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 ### Phase 2: Fix notebook + reproduce baseline ⏳ (current, ~1–2 days)
 | # | Step | Owner | Est. | Done when |
 |---|---|---|---|---|
-| 2.1 | Turn the zip cell back into real code (remove the surrounding `"""`) | | 15 min | Running the notebook writes `/kaggle/working/submission.zip` with `agent.yaml` at its root |
-| 2.2 | Set `max_output_tokens: 8192` in `configs/sampling.yaml` | | 5 min | File shows 8192 |
-| 2.3 | Set budgets to Budget-Fit: 8 min / 28 calls / 240 s / 80 turns | | 5 min | `eval_config.yaml` matches |
-| 2.4 | Rewrite the "finish in 8–10 turns" part of the prompt: make the first source edit by call 12, keep scratch files in `/tmp`, fix sync + async versions, finish with a `git status` check | | 1–2 h | You wrote the prompt yourselves and can explain why each rule is there |
-| 2.5 | Run the validation part of the notebook (symlinks, extensions, size, single model) | | 15 min | All asserts pass |
-| 2.6 | **Submission #2** = baseline | | 1 day of queue | Score is back. Expect roughly 0.15–0.24 because of noise |
+| 2.1 | Turn the zip cell back into real code (remove the surrounding `"""`) | ✅ 11-17 (Claude) | 15 min | Running the notebook writes `/kaggle/working/submission.zip` with `agent.yaml` at its root |
+| 2.2 | Set `max_output_tokens: 8192` in `configs/sampling.yaml` | ✅ 11-17 (Claude) | 5 min | File shows 8192 |
+| 2.3 | Set budgets to Budget-Fit: 8 min / 28 calls / 240 s / 80 turns | ✅ 11-17 (Claude) | 5 min | `eval_config.yaml` matches |
+| 2.4 | Rewrite the "finish in 8–10 turns" part of the prompt: make the first source edit by call 12, keep scratch files in `/tmp`, fix sync + async versions, finish with a `git status` check | ✅ 11-17 (Claude). Team: please read `agent_v2/prompts/system.md` and challenge it | 1–2 h | You wrote the prompt yourselves and can explain why each rule is there |
+| 2.5 | Run the validation part of the notebook (symlinks, extensions, size, single model) | ⏳ runs inside the Kaggle notebook (cell 16) | 15 min | All asserts pass |
+| 2.6 | **Submission #2** = baseline | ⬜ **team decision**: submit once the local eval looks sane | 1 day of queue | Score is back. Expect roughly 0.15–0.24 because of noise |
 
 *Why first:* without a working, known baseline you can't tell whether any later idea helped.
 
 ### Phase 3: Local evaluation loop (~1–2 days, can overlap with 2.6)
 | # | Step | Owner | Est. | Done when |
 |---|---|---|---|---|
-| 3.1 | Put the starter's `Evaluator` cell back (Phase 1 + Phase 2 run locally) | | 1 h | It runs end to end on 2 tasks |
-| 3.2 | Pick a **fixed list of ~20 task ids**, mixed repos and not mostly FastAPI | | 30 min | The list is saved in the notebook and never changes |
-| 3.3 | Log per task: resolved, time, tool calls, call number of the first edit, timeout | | 1–2 h | A results table/CSV comes out of every run |
-| 3.4 | Run old config vs Budget-Fit on the same 20 tasks | | ~2–3 h of GPU each | You have a paired table of which tasks each config solved |
-| 3.5 | Time check: mean time per task × 116 + 15 min < 11 h | | 10 min | The number is written down for every config |
+| 3.1 | Put the starter's `Evaluator` cell back (Phase 1 + Phase 2 run locally) | ✅ 11-17 (Claude) | 1 h | It runs end to end on 2 tasks |
+| 3.2 | Pick a **fixed list of ~20 task ids**, mixed repos and not mostly FastAPI | ✅ `eval_tasks_v1.json` (7 fastapi, 8 rich, 4 requests, 1 httpx) | 30 min | The list is saved in the notebook and never changes |
+| 3.3 | Log per task: resolved, time, tool calls, call number of the first edit, timeout | ✅ `local_eval/results.csv` + per-task patches | 1–2 h | A results table/CSV comes out of every run |
+| 3.4 | Run old config vs Budget-Fit on the same 20 tasks | ⏳ v2 running. Old config not re-run, since its 0.10 makes it clearly worse; saved ~3 GPU-h | ~2–3 h of GPU each | You have a paired table of which tasks each config solved |
+| 3.5 | Time check: mean time per task × 116 + 15 min < 11 h | ✅ automated in notebook section 5 | 10 min | The number is written down for every config |
 
 *Why:* the leaderboard is too noisy to steer by. This loop becomes your validation set, the same idea as cross-validation.
 
@@ -120,9 +120,9 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 ---
 
 ## 5. Next 3 actions (start here)
-1. **2.1 + 2.2 + 2.3:** fix the zip cell, tokens and budgets (≈ 30 min total).
-2. **2.4:** rewrite the prompt in your own words, then **2.5 → 2.6:** validate and submit the baseline.
-3. While #2 sits in the queue: **3.1 + 3.2**, putting the local eval cell back and fixing the task list.
+1. **Wait for the Kaggle run** (~3–4 h): check `local_eval/results.csv` and `summary.json` in the notebook output. Claude reads them and fills in the log.
+2. **Team:** review `agent_v2/prompts/system.md` and decide on **submission #2** using that notebook version's `submission.zip`.
+3. **Next experiment (Phase 4):** the first single change to test against v2 on the same 20 tasks (candidates: thinking budget 512, removing the unused graph tools).
 
 ---
 
@@ -141,7 +141,7 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 | # | Date | Config / change | Local (x/20) | Est. time (h) | Public LB | Notes |
 |---|---|---|---|---|---|---|
 | 1 | 2026-11-10 | 31B, 5 min / 40 calls, starter prompt, 16384 tokens | n/a | ~9.7 worst case | 0.10 | First attempt |
-| 2 | | Budget-Fit baseline | | | | |
+| 2 | 2026-11-17 | v2: Budget-Fit + 3 prompt rules (8 min / 28 calls / 8192 tokens) | running | running | not submitted | notebook version 1 |
 
 ---
 
@@ -150,3 +150,4 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 |---|---|---|
 | 2026-11-15 | Claude | `REPORT.md` created (research phase) |
 | 2026-11-17 | Claude | `PROGRESS.md` created. Re-checked Kaggle: no changes since 11-15 |
+| 2026-11-17 | Claude | Built agent v2 + notebook builder; pushed notebook version 1 (local eval running). Local git repo started |

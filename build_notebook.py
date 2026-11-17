@@ -78,6 +78,9 @@ from pathlib import Path
 
 NOTEBOOK_T0 = time.time()
 
+# Wheelhouse cp312 ucundur; Python 3.13 image-de pip 'not a supported wheel' verir (v1 bu sebebden dusdu)
+assert sys.version_info[:2] == (3, 12), f'Python 3.12 lazımdır, bu image {sys.version.split()[0]} verir — kernel-metadata docker_image yoxla'
+
 # Umumi meqsed gpunun tam semereli islemesi yolundadir
 for k, v in {
     'TRANSFORMERS_NO_TF': '1',
@@ -380,6 +383,9 @@ nb = {'cells': cells, 'metadata': src.get('metadata', {}),
 
 OUT_DIR.mkdir(exist_ok=True)
 meta = json.loads((SRC_DIR / 'kernel-metadata.json').read_text())
+# Pin the official starter's image: the wheelhouse is cp312, newer images ship Python 3.13 (v1 run failed on this).
+starter_meta = json.loads((ROOT / 'ref' / 'starter' / 'kernel-metadata.json').read_text())
+meta['docker_image'] = starter_meta['docker_image']
 out_nb = OUT_DIR / meta['code_file']
 out_nb.write_text(json.dumps(nb, indent=1, ensure_ascii=False))
 (OUT_DIR / 'kernel-metadata.json').write_text(json.dumps(meta, indent=2))
