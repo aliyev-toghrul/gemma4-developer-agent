@@ -1,0 +1,26 @@
+{
+  "id": "toghrulaliyev/googledeepmindcompetitionazerbaijan-0ac9a2",
+  "id_no": 145164537,
+  "title": "GoogleDeepMindCompetitionAzerbaijan 0ac9a2",
+  "code_file": "googledeepmindcompetitionazerbaijan-0ac9a2.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": false,
+  "keywords": [],
+  "dataset_sources": [
+    "metric/gemma-4-developer-agent-wheelhouse"
+  ],
+  "kernel_sources": [],
+  "competition_sources": [
+    "gemma-4-developer-agent"
+  ],
+  "model_sources": [
+    "google/gemma-4/Other/gemma-4-12b-it-qat-w4a16-ct/2",
+    "google/gemma-4/Other/gemma-4-31b-it-qat-w4a16-ct/2"
+  ],
+  "docker_image": "gcr.io/kaggle-private-byod/python@sha256:de153e6d303881930c51286216393d56f56b26458d0661350305a1e8144eea01",
+  "machine_shape": "NvidiaL4"
+}
