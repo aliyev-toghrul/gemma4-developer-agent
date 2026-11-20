@@ -25,9 +25,13 @@ each next iteration should do. It is a working plan, not a result claim.*
    guesses an API shape that the hidden tests do not expect. These are the hardest to flip.
 7. **Evaluation set noise (fixed).** Half of the first 20-task set was not locally verifiable (tests fail
    even for a correct fix). Evaluation now uses only the 72 locally scorable published tasks.
-8. **Thin time margin.** The sequential estimate (mean agent time × 116) is ~10.5 h against a 12 h limit.
-   Public configs with the same budgets do score, so the scorer is likely faster than this estimate, but any
-   change that raises time per task must be checked against the time gate before submitting.
+8. **Thin time margin.** Measured at concurrency 4, mean agent time × 116 projects to ~11 h against the 12 h limit,
+   and about a quarter of tasks still hit the 8-minute cap. Four concurrent tasks slow each other down, so the
+   scorer (one task at a time) is probably faster, and public configs with the same budgets do score. Still, any
+   change that raises time per task must be checked against this gate before submitting.
+9. **The tie.** The first prompt bug-fix bundle (v3) solved the same number of tasks as v2 (29/72 each; each
+   solved 3 the other missed) but cut timeouts from 23 to 17 and mean time from 6.0 to 5.7 min. It is a time-safety
+   gain, not a score gain: the next experiments must target solve rate.
 
 ## 3. Evaluation method (use for every decision)
 - **Same 72 tasks, same session, two arms** (baseline vs one change). `RUN_LOCAL_EVAL = True`, `ARMS_TO_EVAL` = both.

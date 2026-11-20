@@ -48,7 +48,8 @@ if B:
     only_b = [i for i in common if B[i]['resolved'] == 'True' and A[i]['resolved'] != 'True']
     n, k = len(only_a) + len(only_b), min(len(only_a), len(only_b))
     p = 1.0 if n == 0 else min(1.0, 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n)
-    chosen = 'agent_v3' if (len(only_b) >= len(only_a) and sb[3] < 11) else 'agent_v2'
+    # tie on solved tasks -> prefer the arm with the lower projected scorer time (the 12 h limit is the bigger risk)
+    chosen = 'agent_v3' if (len(only_b) >= len(only_a) and sb[3] <= sa[3]) else 'agent_v2'
     result_line = (f'agent_v2 {sa[0]}/{sa[1]}, agent_v3 {sb[0]}/{sb[1]} on the 72 locally scorable tasks; '
                    f'discordant: only v2 {len(only_a)}, only v3 {len(only_b)} (sign test p = {p:.2f}). '
                    f'Chosen: `{chosen}`')

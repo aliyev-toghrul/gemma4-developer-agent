@@ -1,6 +1,6 @@
 # Gemma 4 Developer Agent: progress tracker
 
-- **Status as of:** 2026-11-18, ~20:00 Baku time
+- **Status as of:** 2026-11-20, ~21:05 Baku time
 - **Companion file:** [`REPORT.md`](REPORT.md) explains the *why* (rules, research, alternatives). This file tracks the *what* and *when*: each step done and each step left.
 - **Roles:** since 2026-11-17 Claude also builds (team request: "keep building"). Claude still does **not submit**; submissions stay a team decision.
 
@@ -149,7 +149,7 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 |---|---|---|---|---|---|---|
 | 1 | 2026-11-10 | 31B, 5 min / 40 calls, starter prompt, 16384 tokens | n/a | ~9.7 worst case | 0.10 | First attempt |
 | 2 | 2026-11-17 | v2: Budget-Fit + 3 prompt rules (8 min / 28 calls / 8192 tokens) | **5/20** (4/10 on the scorable subset) | 10.5 (sequential est.) | not submitted | Trace analysis: `runs/v2/ANALYSIS.md`. Our `/tmp` rule contradicted `write_file` (14 wasted calls) |
-| 3 | 2026-11-18 | v2 vs v3 (prompt bug-fix bundle: timeout prefix, heredoc scratch files, bigger reads, edit fallback) on **72 scorable tasks**, concurrency 4 | running (notebook version 3) | | not submitted | Finish with `python3 finalize.py runs/v3`: picks the arm, fills `plan.md`, pushes v4 (docs + zip, no eval) |
+| 3 | 2026-11-20 | v2 vs v3 (prompt bug-fix bundle: timeout prefix, heredoc scratch files, bigger reads, edit fallback) on **72 scorable tasks**, concurrency 4 | **29/72 vs 29/72** (tie; only-v2 3, only-v3 3; timeouts 23→17; projected 11.8 h → 11.0 h) | 11.0 | **submission 58623303 (notebook version 4, agent_v3), 2026-11-20 21:00, PENDING** | Submitted at the team's request. Score expected ~0.15–0.24 with ±3 tasks noise |
 
 ---
 
@@ -162,3 +162,5 @@ Legend: **Owner** = who does it (team fills in). **Est.** = rough effort. **Done
 | 2026-11-17 | Claude | Version 1 failed (Python 3.13 vs cp312 wheels). Fixed: pinned the starter's docker image + added a version guard. Pushed version 2 |
 | 2026-11-18 | Claude | v2 eval done (5/20). New eval method: 72 locally scorable tasks, 2 arms paired, concurrency 4, sign test. Agent v3 built; notebook version 3 (experiment) pushed. `plan.md` + `finalize.py` ready. Notebook text made public-safe (report appendix removed) |
 | 2026-11-18 (earlier) | Claude | Builder gained a review layer (start-here guide, before/after table, embedded results, appendix). v3 not pushed yet: waiting for version 2 to finish so its eval isn't interrupted. Session stopped on team request |
+
+| 2026-11-20 | Claude | v2-vs-v3 result: tie on solved tasks, v3 faster. Chose agent_v3, pushed notebook version 4 (docs + zip, plan cell on top), and submitted it as 58623303 on the team's explicit request. Next: E1 thinking_budget 1536 vs agent_v3 on the 72 tasks |
