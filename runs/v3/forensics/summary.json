@@ -1,0 +1,86 @@
+{
+ "arms": {
+  "agent_v2": {
+   "n": 72,
+   "solved": 29,
+   "timeouts": 23,
+   "failed": 43,
+   "failed_empty_patch": 19,
+   "failed_calls_ge_28": 11,
+   "mean_agent_min": 6.027,
+   "projected_h_gate": 11.9,
+   "projected_h_startup6": 11.75,
+   "trace_status": {
+    "ok": 65,
+    "corrupt": 1,
+    "missing": 6
+   },
+   "primary_labels": {
+    "c_call_cap": 6,
+    "b_timeout": 6,
+    "a_never_edited": 19,
+    "g_wrong_logic": 8,
+    "d_malformed_edit": 1,
+    "e_wrong_or_partial_file": 3
+   },
+   "flags": {
+    "c_call_cap": 11,
+    "e_wrong_or_partial_file": 11,
+    "g_wrong_logic": 13,
+    "b_timeout": 23,
+    "a_never_edited": 19,
+    "d_malformed_edit": 2
+   },
+   "latency_fit": {
+    "latency_intercept_s": 2.046874932787512,
+    "latency_s_per_1k_tokens": 39.323728630503474
+   }
+  },
+  "agent_v3": {
+   "n": 72,
+   "solved": 29,
+   "timeouts": 17,
+   "failed": 43,
+   "failed_empty_patch": 12,
+   "failed_calls_ge_28": 16,
+   "mean_agent_min": 5.661,
+   "projected_h_gate": 11.2,
+   "projected_h_startup6": 11.05,
+   "trace_status": {
+    "missing": 72
+   },
+   "primary_labels": {
+    "b_timeout": 11,
+    "g_wrong_logic": 8,
+    "c_call_cap": 9,
+    "a_never_edited": 12,
+    "e_wrong_or_partial_file": 3
+   },
+   "flags": {
+    "b_timeout": 17,
+    "e_wrong_or_partial_file": 17,
+    "g_wrong_logic": 14,
+    "c_call_cap": 16,
+    "a_never_edited": 12
+   }
+  }
+ },
+ "paired": {
+  "a": "agent_v2",
+  "b": "agent_v3",
+  "both": 26,
+  "only_a": [
+   "fastapi_5624",
+   "rich_3052",
+   "rich_4079"
+  ],
+  "only_b": [
+   "fastapi_9425",
+   "rich_3278",
+   "rich_3454"
+  ],
+  "neither": 40,
+  "p": 1.0
+ },
+ "reference_patches": 72
+}

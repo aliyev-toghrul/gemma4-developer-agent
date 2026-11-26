@@ -29,6 +29,7 @@ ap.add_argument('--no-eval', action='store_true')
 ap.add_argument('--label', default='dev')
 ap.add_argument('--plan', help='markdown file inserted as the first cell')
 ap.add_argument('--embed', nargs='*', default=[], help='run folders (with local_eval/results_*.csv) to embed')
+ap.add_argument('--out-dir', default=str(ROOT / 'kernel'), help='where the notebook and metadata are written')
 args = ap.parse_args()
 DEFAULT = args.default or args.arms[0]
 assert DEFAULT in args.arms
@@ -340,10 +341,10 @@ cells.append(md('## 6. Results of earlier runs (static copies)\n\n' + (
 
 nb = {'cells': cells, 'metadata': src.get('metadata', {}),
       'nbformat': src.get('nbformat', 4), 'nbformat_minor': src.get('nbformat_minor', 5)}
-out_dir = ROOT / 'kernel'
-out_dir.mkdir(exist_ok=True)
+out_dir = Path(args.out_dir)
+out_dir.mkdir(parents=True, exist_ok=True)
 meta = json.loads((ROOT / 'ref' / 'ours' / 'kernel-metadata.json').read_text())
 meta['docker_image'] = json.loads((ROOT / 'ref' / 'starter' / 'kernel-metadata.json').read_text())['docker_image']
 (out_dir / meta['code_file']).write_text(json.dumps(nb, indent=1, ensure_ascii=False))
 (out_dir / 'kernel-metadata.json').write_text(json.dumps(meta, indent=2))
-print(f"Wrote kernel/{meta['code_file']} ({len(cells)} cells), arms={list(ARMS)}, default={DEFAULT}, eval={not args.no_eval}")
+print(f"Wrote {out_dir / meta['code_file']} ({len(cells)} cells), arms={list(ARMS)}, default={DEFAULT}, eval={not args.no_eval}")
