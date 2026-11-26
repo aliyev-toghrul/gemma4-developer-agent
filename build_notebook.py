@@ -225,7 +225,7 @@ print('DO_EVAL =', DO_EVAL, '| arms:', ARMS_TO_EVAL, '| tasks:', len(EVAL_TASK_I
 cells.append(code(PART('vllm.py')))
 cells.append(code(r'''
 if DO_EVAL:
-    import asyncio, concurrent.futures, yaml
+    import asyncio, concurrent.futures, tarfile, yaml
     import pandas as pd
     from google.adk.agents.context_cache_config import ContextCacheConfig
     from google.adk.apps._configs import EventsCompactionConfig
@@ -287,10 +287,28 @@ if DO_EVAL:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             return pool.submit(asyncio.run, coro).result()
 
+    def pack_arm(arm):
+        """Traces, logs and patches of one arm become one file: hundreds of loose files break output downloads."""
+        dirs = [d for d in (WORKING_DIR / f'results_{arm}', OUT / arm) if d.exists()]
+        archive = WORKING_DIR / f'run_{arm}.tar.gz'
+        with tarfile.open(archive, 'w:gz') as tf:
+            for d in dirs:
+                tf.add(d, arcname=str(d.relative_to(WORKING_DIR)))
+        with tarfile.open(archive) as tf:
+            names = tf.getnames()  # reading it back proves the archive is complete
+        for d in dirs:
+            shutil.rmtree(d)
+        print(f"{archive.name}: {sum('/traces/' in n for n in names)} traces, "
+              f"{sum('/logs/' in n for n in names)} logs, {sum(n.endswith('.patch') for n in names)} patches, "
+              f"{archive.stat().st_size / 1e6:.1f} MB", flush=True)
+
     RESULTS = {}
     for arm in ARMS_TO_EVAL:
         t = time.time()
-        RESULTS[arm] = run_sync(run_arm(arm))
+        try:
+            RESULTS[arm] = run_sync(run_arm(arm))
+        finally:
+            pack_arm(arm)  # right after each arm, so a later failure cannot lose it
         print(f'== {arm}: {int(RESULTS[arm].resolved.sum())}/{len(RESULTS[arm])} resolved '
               f'in {(time.time() - t) / 60:.0f} min ==')
 '''))

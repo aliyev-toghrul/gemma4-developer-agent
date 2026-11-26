@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -288,6 +289,84 @@ def test_notebook_gates(built):
 def test_eval_flag_on_without_no_eval(tmp_path):
     nb, _ = build(tmp_path, ARMS[-1])
     assert any('RUN_LOCAL_EVAL = True' in source(c) for c in nb['cells'] if c['cell_type'] == 'code')
+
+
+def test_agent_v4_is_a_single_change_from_v3():
+    """Guard against a confounded bundle in the H1 experiment."""
+    def tree(arm):
+        base = ROOT / arm
+        return {str(p.relative_to(base)): p.read_bytes() for p in base.rglob('*') if p.is_file()}
+    a, b = tree('agent_v3'), tree('agent_v4')
+    assert a.keys() == b.keys()
+    assert [k for k in a if a[k] != b[k]] == ['configs/sampling.yaml']
+    old, new = (t['configs/sampling.yaml'].decode().splitlines(keepends=True) for t in (a, b))
+    assert len(old) == len(new)
+    assert [(x.strip(), y.strip()) for x, y in zip(old, new) if x != y] == [
+        ('thinking_budget: 4096', 'thinking_budget: 1024')]
+
+
+@pytest.fixture(scope='module')
+def eval_notebook(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp('eval')
+    subprocess.run([sys.executable, str(ROOT / 'build_notebook.py'), '--arms', 'agent_v3', 'agent_v4',
+                    '--default', 'agent_v3', '--tasks', 'eval_tasks_v2.json', '--concurrency', '4',
+                    '--label', 'task002', '--out-dir', str(tmp)], cwd=ROOT, check=True, capture_output=True)
+    meta = json.loads((tmp / 'kernel-metadata.json').read_text())
+    nb = json.loads((tmp / meta['code_file']).read_text())
+    return [parse_cell(c) for c in nb['cells'] if c['cell_type'] == 'code'], meta
+
+
+def assigned(trees, name):
+    values = [n.value for t in trees for n in ast.walk(t) if isinstance(n, ast.Assign)
+              and any(getattr(x, 'id', '') == name for x in n.targets)]
+    return ast.literal_eval(values[0])
+
+
+def test_eval_notebook_audit(eval_notebook):
+    trees, meta = eval_notebook
+    assert assigned(trees, 'RUN_LOCAL_EVAL') is True
+    assert list(assigned(trees, 'ARMS')) == ['agent_v3', 'agent_v4']
+    assert assigned(trees, 'ARMS_TO_EVAL') == ['agent_v3', 'agent_v4']
+    assert assigned(trees, 'DEFAULT_ARM') == 'agent_v3'
+    ids = assigned(trees, 'EVAL_TASK_IDS')
+    assert len(ids) == len(set(ids)) == 72
+    assert meta['docker_image'] == DOCKER_PIN
+    nodes = [n for t in trees for n in ast.walk(t)]
+    assert sum(isinstance(n, ast.Call) and getattr(n.func, 'attr', '') == 'make_archive' for n in nodes) == 1
+    assert any(isinstance(n, ast.Assert) and 'sys.version_info[:2] == (3, 12)' in ast.unparse(n.test) for n in nodes)
+    # every arm is packed even if its run raises
+    packed = [n for n in nodes if isinstance(n, ast.Try)
+              and 'pack_arm(arm)' in [ast.unparse(s) for s in n.finalbody]]
+    assert len(packed) == 1
+
+
+def test_pack_arm_keeps_traces_logs_and_patches(eval_notebook, tmp_path):
+    """Run the notebook's own pack function on a fake working dir, then unpack as the analysis will."""
+    trees, _ = eval_notebook
+    func = next(n for t in trees for n in ast.walk(t) if isinstance(n, ast.FunctionDef) and n.name == 'pack_arm')
+    work = tmp_path / 'working'
+    out = work / 'local_eval'
+    for arm in ('agent_v3', 'agent_v4'):
+        files = [work / f'results_{arm}' / 'traces' / 'trace_x.json', work / f'results_{arm}' / 'logs' / 'x.log',
+                 out / arm / 'x.patch', out / f'results_{arm}.csv']
+        for f in files:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(arm)
+    env = {'WORKING_DIR': work, 'OUT': out, 'tarfile': tarfile, 'shutil': shutil}
+    exec(compile(ast.Module(body=[func], type_ignores=[]), 'pack_arm', 'exec'), env)
+    for arm in ('agent_v3', 'agent_v4'):
+        env['pack_arm'](arm)
+    left = sorted(str(p.relative_to(work)) for p in work.rglob('*') if p.is_file())
+    assert left == ['local_eval/results_agent_v3.csv', 'local_eval/results_agent_v4.csv',
+                    'run_agent_v3.tar.gz', 'run_agent_v4.tar.gz']
+    run = tmp_path / 'run'
+    for archive in work.glob('run_*.tar.gz'):
+        with tarfile.open(archive) as tf:
+            tf.extractall(run, filter='data')
+    for arm in ('agent_v3', 'agent_v4'):
+        assert (run / f'results_{arm}' / 'traces' / 'trace_x.json').read_text() == arm
+        assert (run / f'results_{arm}' / 'logs' / 'x.log').is_file()
+        assert (run / 'local_eval' / arm / 'x.patch').is_file()
 
 
 def test_submission_zip_dry_build(built, tmp_path):
