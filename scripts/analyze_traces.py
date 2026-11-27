@@ -3,6 +3,8 @@
 
     python3 scripts/analyze_traces.py --run runs/v3 --arms agent_v2 agent_v3 \
         --tasks eval_tasks_v2.json --out runs/v3/forensics
+    python3 scripts/analyze_traces.py --deep --run runs/task002 --arms agent_v3 agent_v4 \
+        --tasks eval_tasks_v2.json --out runs/task003/forensics
 
 Data limits (never guessed around; a field that cannot be derived is left empty):
   * ATIF traces record `completion_tokens` per step but no separate thinking-token count.
@@ -406,6 +408,216 @@ def build_report(all_rows, steps, arms):
     return '\n'.join(md), summary
 
 
+# ---------------------------------------------------------------- TASK-003 deep forensics (--deep)
+
+CAPS_MIN = (8.0, 7.0, 6.5)
+GRAPH_TOOLS = ('get_code_neighbors', 'search_similar_code', 'get_code_subgraph')
+STALL_GAP_S, STALL_MAX_TOKENS, LONG_TOKENS = 150, 2000, 2000
+SHELL_WRITE = re.compile(r'\.write\(|write_text|\bsed\s+(-\w+\s+)*-i|\bgit\s+(checkout|restore|apply|stash)\b')
+
+
+def calls_of(path):
+    """One dict per tool call: index, tool, args, response, call/end seconds, LLM gap and tokens."""
+    out, prev, first_prompt, prompt_chars = [], 0.0, None, 0
+    for s in json.loads(path.read_text())['steps']:
+        extra = s.get('extra') or {}
+        if s.get('source') != 'agent':
+            prev = extra.get('elapsed_s', prev)
+            if first_prompt is None:
+                prompt_chars += len(str(s.get('message') or ''))
+            continue
+        metrics = s.get('metrics') or {}
+        first_prompt = first_prompt or metrics.get('prompt_tokens')
+        at = extra.get('elapsed_s', prev)
+        end = ((s.get('observation') or {}).get('extra') or {}).get('elapsed_s', at)
+        for call in s.get('tool_calls') or []:
+            out.append({'n': len(out) + 1, 'tool': call.get('function_name'), 'args': call.get('arguments') or {},
+                        'out': _response(s), 'at': at, 'end': end, 'gap': at - prev,
+                        'tokens': metrics.get('completion_tokens') or 0})
+        prev = end
+    return out, first_prompt, prompt_chars
+
+
+def is_malformed(call):
+    return 'mandatory input parameters' in str(call['out'].get('error', ''))
+
+
+def mutates(call, files):
+    """True if this successful call changed one of the files that ended up in the final patch."""
+    if call['out'].get('status') != 'ok':
+        return False
+    if call['tool'] in EDIT_TOOLS:
+        target = str(call['args'].get('filepath') or '').removeprefix('/workspace/')
+        return target in files
+    cmd = str(call['args'].get('command') or '')
+    return call['tool'] == 'run_command' and bool(SHELL_WRITE.search(cmd)) and any(f in cmd for f in files)
+
+
+def never_edited_flags(calls):
+    """Mechanism flags for a run with an empty patch, in priority order (first = primary)."""
+    runs = sum(c['tool'] == 'run_command' and bool(re.search(r'\b(python3?|pytest)\b', str(c['args'].get('command'))))
+               for c in calls)
+    hit = {
+        'rejected_edit': any(c['tool'] == 'edit_file' and is_malformed(c) for c in calls),
+        'llm_stall': any(c['gap'] >= STALL_GAP_S and c['tokens'] < STALL_MAX_TOKENS for c in calls),
+        'long_generation': sum(c['gap'] for c in calls if c['tokens'] >= LONG_TOKENS) >= 150,
+        'call_cap': len(calls) >= CALL_CAP,
+        'repro_test_loop': runs / max(1, len(calls)) >= .35,
+    }
+    return [k for k, v in hit.items() if v] or ['read_grep_loop']
+
+
+def counterfactual(tasks, cap_min, overhead_s):
+    """Truncate observed runs at a lower cap. Assumes behaviour up to the cut is unchanged."""
+    cap = cap_min * 60
+    solved = [t for t in tasks if t['resolved']]
+    late_finish = sorted(t['id'] for t in solved if cap_min < 8 and t['agent_s'] > cap)
+    late_edit = sorted(t['id'] for t in solved if cap_min < 8 and t['last_edit_s'] is not None
+                       and t['last_edit_s'] > cap)
+    full = [t for t in tasks if (t['timeout'] if cap_min == 8 else t['agent_s'] > cap)]
+    secs = [t['agent_s'] if cap_min == 8 or t['agent_s'] <= cap else cap + overhead_s for t in tasks]
+    mean = sum(secs) / len(secs) / 60
+    return {'cap_min': cap_min, 'solved_finish_after_cap': late_finish, 'solved_last_edit_after_cap': late_edit,
+            'full_cap': len(full), 'full_cap_never_edited': sum(t['patch_chars'] == 0 for t in full),
+            'mean_min': round(mean, 3), 'h': round(projected_h(mean), 2),
+            'expected_solved': [len(solved) - len(late_finish), len(solved) - len(late_edit)]}
+
+
+def load_deep(run, arm, ids):
+    results = {r['id']: r for r in csv.DictReader((run / 'local_eval' / f'results_{arm}.csv').open())}
+    tasks = []
+    for i in ids:
+        r = results[i]
+        calls, first_prompt, prompt_chars = calls_of(run / f'results_{arm}' / 'traces' / f'trace_{i}.json')
+        patch = run / 'local_eval' / arm / f'{i}.patch'
+        files = patch_files(patch.read_text(errors='replace')) if patch.exists() else []
+        edits = [c['end'] for c in calls if mutates(c, files)]
+        tasks.append({'id': i, 'resolved': r['resolved'] == 'True', 'agent_s': float(r['agent_s']),
+                      'timeout': 'timeout' in (r.get('error') or '').lower(),
+                      'patch_chars': int(r['patch_chars'] or 0), 'tool_calls': int(r['tool_calls'] or 0),
+                      'calls': calls, 'last_edit_s': max(edits) if edits else None,
+                      'first_prompt': first_prompt, 'prompt_chars': prompt_chars})
+    return tasks
+
+
+def one_line(text, limit=90):
+    return str(text).replace('\n', '\\n').replace('|', '\\|')[:limit]
+
+
+def deep_report(arm, tasks):
+    timeouts = sorted(t['agent_s'] for t in tasks if t['timeout'])
+    overhead = max(0.0, quantile(timeouts, .5) - 480) if timeouts else 0.0
+    solved = [t for t in tasks if t['resolved']]
+    md = [f'# Deep forensics: {arm} ({len(tasks)} tasks, {len(solved)} solved)', '',
+          '## A1. Time-cap counterfactual',
+          f'Truncated runs are charged cap + {overhead:.1f} s (median overshoot of the 8-min timeouts). '
+          'H = (mean_min*116+15)/60. Solved range: low = every solve that finished after the cap is lost, '
+          'high = only solves whose last patch edit came after the cap are lost.']
+    cf = [counterfactual(tasks, c, overhead) for c in CAPS_MIN]
+    md.append(table(['cap min', 'solves finishing after cap', 'solves with last edit after cap', 'full-cap runs',
+                     'of which never edited', 'mean min', 'H', 'expected solved'],
+                    [[c['cap_min'], len(c['solved_finish_after_cap']), len(c['solved_last_edit_after_cap']),
+                      c['full_cap'], c['full_cap_never_edited'], c['mean_min'], c['h'],
+                      '{}–{}'.format(*c['expected_solved'])] for c in cf]))
+    md += ['', 'Solved tasks past 390 s (finish or last edit):',
+           table(['task', 'finish s', 'last edit s', 'slowest LLM gap s'],
+                 [[t['id'], f"{t['agent_s']:.0f}", fmt(t['last_edit_s']),
+                   fmt(max(c['gap'] for c in t['calls']))]
+                  for t in sorted(solved, key=lambda t: -t['agent_s']) if t['agent_s'] > 390]),
+           f"Solved tasks with no detected patch edit: {[t['id'] for t in solved if t['last_edit_s'] is None]}", '']
+
+    stalls = [(t, c) for t in tasks for c in t['calls'] if c['gap'] >= STALL_GAP_S]
+    md += [f'## Slow model turns (gap >= {STALL_GAP_S} s before a tool call)',
+           table(['task', 'call', 'gap s', 'completion tokens', 'resolved'],
+                 [[t['id'], c['n'], fmt(c['gap']), c['tokens'], t['resolved']] for t, c in stalls]), '']
+
+    body, shapes = [], Counter()
+    for t in tasks:
+        bad = [c for c in t['calls'] if is_malformed(c)]
+        if not bad:
+            continue
+        for c in bad:
+            new = str(c['args'].get('new_string', ''))
+            m = re.search(r'(.),old_string:', new, re.S)
+            shapes[(c['tool'], f'new_string swallowed `{m.group(1)},old_string:`' if m else 'other')] += 1
+        streak = longest = 0
+        for c in t['calls']:
+            streak = streak + 1 if is_malformed(c) else 0
+            longest = max(longest, streak)
+        after = next((c for c in t['calls'][bad[-1]['n']:]), None)
+        if after is None:
+            then = 'run ended (cap) on the rejected call'
+        elif longest == 1 and after['out'].get('status') == 'ok' and after['tool'] == 'edit_file':
+            then = 'recovered within 1 call'
+        else:
+            then = f"{'repeated x' + str(longest) if longest > 1 else 'single'}, then {after['tool']}"
+            if 'python' in str(after['args'].get('command', '')):
+                then += ' (python edit script)'
+        new = str(bad[0]['args'].get('new_string', ''))
+        cut = new.find(',old_string:')
+        wasted = sum(c['gap'] for c in bad)
+        body.append([t['id'], len(bad), longest, '`' + one_line(new[max(0, cut - 40):cut + 40]).replace('`', "'") + '`',
+                     one_line(bad[0]['out'].get('error', '').split('present:')[-1].split('You could')[0].strip(), 40),
+                     then, fmt(wasted), t['resolved']])
+    md += ['## A2. Rejected (malformed) tool calls',
+           'Harness text: "Invoking `edit_file()` failed as the following mandatory input parameters are not '
+           'present: <names>". In the quoted excerpt a straight quote stands for a backtick.',
+           table(['task', 'rejected', 'longest streak', 'argument excerpt', 'missing', 'next', 'LLM s spent', 'resolved'],
+                 body), '', table(['tool', 'shape', 'calls'], [[*k, v] for k, v in shapes.most_common()]), '']
+
+    body, primary = [], Counter()
+    for t in tasks:
+        if t['patch_chars'] or t['resolved']:
+            continue
+        calls = t['calls']
+        flags = never_edited_flags(calls)
+        primary[flags[0]] += 1
+        at12 = f"{calls[11]['at'] / 60:.2f}" if len(calls) >= 12 else '-'
+        body.append([t['id'], flags[0], ' '.join(flags[1:]), len(calls), at12, f"{t['agent_s'] / 60:.2f}",
+                     'timeout' if t['timeout'] else 'ended', fmt(sum(c['gap'] for c in calls if c['gap'] >= STALL_GAP_S)),
+                     sum(c['tokens'] >= LONG_TOKENS for c in calls),
+                     sum(c['tool'] == 'read_file' for c in calls), sum(c['tool'] == 'run_command' for c in calls)])
+    over12 = sum(r[3] > 12 for r in body)
+    md += [f'## A3. Never-edited failures ({len(body)})',
+           table(['task', 'primary mechanism', 'also', 'calls', 'min at call 12', 'end min', 'end', 'slow-turn s',
+                  'turns >= 2k tok', 'reads', 'run_command'], body), '',
+           table(['primary mechanism', 'tasks'], primary.most_common()),
+           f'Passed call 12 without an edit: {over12}/{len(body)}.', '']
+
+    graph = Counter(c['tool'] for t in tasks for c in t['calls'] if c['tool'] in GRAPH_TOOLS)
+    pts = [(t['prompt_chars'], t['first_prompt']) for t in tasks if t['first_prompt']]
+    mx, my = (sum(v) / len(pts) for v in zip(*pts))
+    slope = sum((x - mx) * (y - my) for x, y in pts) / sum((x - mx) ** 2 for x, _ in pts)
+    fixed = my - slope * mx
+    md += ['## A4. Code-graph tools',
+           table(['tool', 'calls', 'tasks using it'],
+                 [[g, graph[g], sum(any(c['tool'] == g for c in t['calls']) for t in tasks)] for g in GRAPH_TOOLS]),
+           f'Estimate of schema cost: least squares of first-step prompt_tokens on system+task characters over '
+           f'{len(pts)} tasks gives {slope:.3f} tok/char and a fixed part of {fixed:.0f} tokens (all 9 tool schemas '
+           f'+ chat template). An equal share for 3 of 9 tools is <= {fixed / 3:.0f} tokens per step (upper bound: '
+           'the template overhead is included and the schemas were not measured individually).', '']
+
+    buckets = [(1, 8), (9, 12), (13, 16), (17, 20), (21, 24), (25, 27), (28, 99)]
+    body = [[f'{a}–{b}' if b < 99 else '>=28',
+             sum(a <= t['tool_calls'] <= b for t in solved),
+             sum(a <= t['tool_calls'] <= b for t in tasks if not t['resolved'])] for a, b in buckets]
+    n20 = sum(t['tool_calls'] > 20 for t in solved)
+    md += ['## A5. Tool calls used (cap 28, harness count)', table(['calls', 'solved', 'failed'], body),
+           f'Solves needing > 20 calls: {n20}/{len(solved)} ({100 * n20 / max(1, len(solved)):.0f}%).', '']
+    data = {'overshoot_s': round(overhead, 1), 'caps': cf, 'graph_calls': sum(graph.values()),
+            'never_edited_primary': dict(primary), 'malformed_calls': sum(shapes.values())}
+    return '\n'.join(md), data
+
+
+def run_deep(run, arms, ids, out):
+    out.mkdir(parents=True, exist_ok=True)
+    for arm in arms:
+        text, data = deep_report(arm, load_deep(run, arm, ids))
+        (out / f'deep_{arm}.md').write_text(text + '\n')
+        (out / f'deep_{arm}.json').write_text(json.dumps(data, indent=1) + '\n')
+        print(text)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--run', type=Path, required=True)
@@ -414,9 +626,12 @@ def main(argv=None):
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--task-data', type=Path, default=Path('ref/data/tasks.jsonl'),
                     help='tasks.jsonl with reference patches (labels e/g/d need it)')
+    ap.add_argument('--deep', action='store_true', help='write the TASK-003 trace forensics instead of the taxonomy')
     args = ap.parse_args(argv)
 
     ids = json.loads(args.tasks.read_text())
+    if args.deep:
+        return run_deep(args.run, args.arms, ids, args.out)
     refs = load_references(args.task_data, set(ids))
     if len(refs) < len(ids):
         print(f'WARNING: reference patches for {len(refs)}/{len(ids)} tasks only')

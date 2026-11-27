@@ -3,6 +3,7 @@
     uv run --with pytest --with pyyaml pytest tests/ -q
 """
 import ast
+import difflib
 import json
 import re
 import shutil
@@ -17,7 +18,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from analyze_traces import projected_h, sign_p  # noqa: E402
+from analyze_traces import counterfactual, mutates, projected_h, sign_p  # noqa: E402
 
 ARMS = sorted(p.name for p in ROOT.glob('agent_v*') if p.is_dir())
 # Scored baselines that predate a rule; they stay immutable, newer arms must comply.
@@ -101,9 +102,10 @@ def bare_python_commands(prompt):
 
 
 def stated_budgets(prompt):
-    pairs = re.findall(r'(?:Budget:|at most)\s*(\d+) tool calls(?:,| and)\s*(\d+) minutes', prompt)
+    num = r'(\d+(?:\.\d+)?)'
+    pairs = re.findall(r'(?:Budget:|at most)\s*(\d+) tool calls(?:,| and)\s*' + num + ' minutes', prompt)
     calls = [int(a) for a, _ in pairs]
-    minutes = [int(b) for _, b in pairs] + [int(m) for m in re.findall(r'\bthe (\d+) minutes\b', prompt)]
+    minutes = [float(b) for _, b in pairs] + [float(m) for m in re.findall(r'\bthe ' + num + r' minutes\b', prompt)]
     return calls, minutes
 
 
@@ -144,8 +146,10 @@ def test_sampling_limits(agent):
 
 def test_eval_config(agent):
     ev = load_yaml(agent / 'eval_config.yaml')['evaluation']
-    for key in ('timeout_seconds', 'max_tool_calls', 'max_time_minutes', 'max_turns'):
+    for key in ('timeout_seconds', 'max_tool_calls', 'max_turns'):
         assert type(ev[key]) is int and ev[key] > 0, key
+    # the harness reads this one with float()
+    assert type(ev['max_time_minutes']) in (int, float) and ev['max_time_minutes'] > 0
 
 
 def test_skill_names(agent):
@@ -303,6 +307,68 @@ def test_agent_v4_is_a_single_change_from_v3():
     assert len(old) == len(new)
     assert [(x.strip(), y.strip()) for x, y in zip(old, new) if x != y] == [
         ('thinking_budget: 4096', 'thinking_budget: 1024')]
+
+
+def file_tree(arm):
+    base = ROOT / arm
+    return {str(p.relative_to(base)): p.read_bytes() for p in base.rglob('*') if p.is_file()}
+
+
+# exact whitelist: (removed v3 lines, added v5 lines) per changed file
+V3_TO_V5 = {
+    'agent.yaml': (['  - get_code_neighbors', '  - search_similar_code', '  - get_code_subgraph'], []),
+    'eval_config.yaml': (['  max_time_minutes: 8'], ['  max_time_minutes: 6.5']),
+    'prompts/system.md': (
+        ['- Do not use `search_similar_code`, `get_code_neighbors` or `get_code_subgraph`: they only accept exact '
+         'fully-qualified ids, usually return nothing, and never contain `async def` functions.',
+         "- If an `edit_file` call fails twice on the same change (quoting/matching problems), make the change with "
+         "a short `python3 - <<'EOF'` script via `run_command` that reads the file, replaces the exact text and "
+         "writes it back.",
+         '## Budget: 28 tool calls, 8 minutes',
+         '- You have at most 28 tool calls and 8 minutes. When either runs out, the working tree is graded as it '
+         'is, so an edit made in time counts even if you never reach `submit_patch`.',
+         '- Keep your thinking short before each tool call. Long reasoning wastes the 8 minutes.'],
+        ["- If `edit_file` reports that `old_string` is missing, your quoting broke the call: never resend it. Make "
+         "that change at once (also when `edit_file` fails twice for any other reason) with a short "
+         "`python3 - <<'EOF'` script via `run_command` that reads the file, replaces the exact text and writes it "
+         "back.",
+         '## Budget: 28 tool calls, 6.5 minutes',
+         '- You have at most 28 tool calls and 6.5 minutes. When either runs out, the working tree is graded as it '
+         'is, so an edit made in time counts even if you never reach `submit_patch`.',
+         '- Keep your thinking short before each tool call. Long reasoning wastes the 6.5 minutes.']),
+}
+
+
+def test_agent_v5_diff_is_exactly_the_whitelist():
+    a, b = file_tree('agent_v3'), file_tree('agent_v5')
+    assert a.keys() == b.keys()
+    assert {k for k in a if a[k] != b[k]} == set(V3_TO_V5)
+    for name, (removed, added) in V3_TO_V5.items():
+        delta = list(difflib.ndiff(a[name].decode().splitlines(), b[name].decode().splitlines()))
+        assert [x[2:] for x in delta if x.startswith('- ')] == removed, name
+        assert [x[2:] for x in delta if x.startswith('+ ')] == added, name
+        assert a[name].endswith(b'\n') == b[name].endswith(b'\n')
+
+
+def test_agent_v5_has_no_code_graph_tools():
+    cfg = load_yaml(ROOT / 'agent_v5' / 'agent.yaml')
+    graph = {'get_code_neighbors', 'search_similar_code', 'get_code_subgraph'}
+    assert set(cfg['tools']) == TOOLS - graph
+    assert not [g for g in graph if g in cfg['instruction']]
+
+
+def test_counterfactual_and_edit_detection():
+    tasks = [{'id': i, 'resolved': r, 'agent_s': s, 'timeout': t, 'patch_chars': p, 'last_edit_s': e}
+             for i, r, s, t, p, e in (('early', True, 450.0, False, 9, 100.0), ('late', True, 450.0, False, 9, 440.0),
+                                      ('stuck', False, 485.0, True, 0, None))]
+    assert counterfactual(tasks, 8.0, 5)['expected_solved'] == [2, 2]
+    cut = counterfactual(tasks, 7.0, 5)
+    assert cut['expected_solved'] == [0, 1] and cut['full_cap'] == 3
+    assert cut['mean_min'] == pytest.approx(425 / 60, abs=.001)
+    ok, files = {'status': 'ok'}, ['pkg/a.py']
+    assert mutates({'tool': 'edit_file', 'args': {'filepath': '/workspace/pkg/a.py'}, 'out': ok}, files)
+    assert mutates({'tool': 'run_command', 'args': {'command': "open('pkg/a.py','w').write(s)"}, 'out': ok}, files)
+    assert not mutates({'tool': 'run_command', 'args': {'command': 'cat pkg/a.py'}, 'out': ok}, files)
 
 
 @pytest.fixture(scope='module')
